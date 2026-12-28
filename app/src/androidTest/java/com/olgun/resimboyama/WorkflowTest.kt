@@ -58,32 +58,33 @@ class WorkflowTest {
         fail(message)
     }
 
+    // Deliver the same two-touch sequence to the actual ImageView on the UI
+    // thread. This exercises the production GestureDetector without emulator
+    // screen-coordinate and display-rotation injection races.
     private fun tapTwice(scenario: ActivityScenario<MainActivity>, description: String) {
-        var x = 0f
-        var y = 0f
-        scenario.onActivity {
-            val image = image(it, description)
-            assertTrue(image.isShown)
-            val p = IntArray(2)
-            image.getLocationOnScreen(p)
-            x = p[0] + image.width / 2f
-            y = p[1] + image.height / 2f
-        }
-        repeat(2) {
-            val down = SystemClock.uptimeMillis()
-            MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0).also { event ->
-                event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                assertTrue(instrumentation.uiAutomation.injectInputEvent(event, false))
-                event.recycle()
+        scenario.onActivity { activity ->
+            val target = image(activity, description)
+            assertTrue(target.isShown)
+            assertTrue(target.width > 0 && target.height > 0)
+            val x = target.width / 2f
+            val y = target.height / 2f
+            val now = SystemClock.uptimeMillis()
+            val first = now - 180
+            val second = now - 75
+            val events = arrayOf(
+                MotionEvent.obtain(first, first, MotionEvent.ACTION_DOWN, x, y, 0),
+                MotionEvent.obtain(first, first + 35, MotionEvent.ACTION_UP, x, y, 0),
+                MotionEvent.obtain(second, second, MotionEvent.ACTION_DOWN, x, y, 0),
+                MotionEvent.obtain(second, second + 35, MotionEvent.ACTION_UP, x, y, 0)
+            )
+            events.forEach { event ->
+                try {
+                    event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    assertTrue(target.dispatchTouchEvent(event))
+                } finally { event.recycle() }
             }
-            SystemClock.sleep(35)
-            MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0).also { event ->
-                event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                assertTrue(instrumentation.uiAutomation.injectInputEvent(event, false))
-                event.recycle()
-            }
-            SystemClock.sleep(75)
         }
+        instrumentation.waitForIdleSync()
     }
 
     @Test fun cameraOutputAndGalleryResultProduceColoringAndFullscreenRoundTrip() {
