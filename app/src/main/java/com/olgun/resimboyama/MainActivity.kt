@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private val ink = Color.rgb(30, 34, 34)
     private val lightGray = Color.rgb(188, 192, 192)
     private val green = Color.rgb(211, 241, 211)
+    private val lightBlue = Color.rgb(207, 233, 255)
 
     private fun dp(value: Float): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
     private fun dp(value: Int): Int = dp(value.toFloat())
@@ -182,8 +183,8 @@ class MainActivity : Activity() {
         }
         resultPanel.second.addView(progress, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
 
-        select = makeButton("Resim Seç") { chooseImage() }
-        download = makeButton("Boyama İndir") { saveImage() }
+        select = makeButton("Resim Seç", lightBlue) { chooseImage() }
+        download = makeButton("Boyama İndir", green) { saveImage() }
         fun addButton(column: LinearLayout, button: Button) {
             val holder = FrameLayout(this)
             column.addView(holder, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(2) })
@@ -221,7 +222,7 @@ class MainActivity : Activity() {
         page.addView(signature, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
     }
 
-    private fun makeButton(label: String, action: () -> Unit): Button = Button(this).apply {
+    private fun makeButton(label: String, fill: Int, action: () -> Unit): Button = Button(this).apply {
         text = label
         isAllCaps = false
         gravity = Gravity.CENTER
@@ -238,7 +239,7 @@ class MainActivity : Activity() {
         setPadding(dp(4), 0, dp(4), 0)
         stateListAnimator = null
         backgroundTintList = null
-        background = rounded(green, 7)
+        background = rounded(fill, 7)
         setOnClickListener { action() }
     }
 
