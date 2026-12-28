@@ -9,7 +9,6 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,6 +18,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.text.TextUtils
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -63,30 +63,36 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureWindow()
         buildUi()
         selectedUri = savedInstanceState?.getString("selectedUri")?.let(Uri::parse)
         pendingSaveUri = savedInstanceState?.getString("pendingSaveUri")?.let(Uri::parse)
         selectedUri?.let(::loadImage)
     }
 
+    // Keep ordinary system insets on older devices. Target 35 uses
+    // edge-to-edge on Android 15+, so apply its safe areas after attachment.
     @Suppress("DEPRECATION")
-    private fun configureWindow() {
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-        if (Build.VERSION.SDK_INT >= 30) {
+    private fun configureWindow(root: View) {
+        if (Build.VERSION.SDK_INT >= 35) {
             window.setDecorFitsSystemWindows(false)
-            window.insetsController?.setSystemBarsAppearance(
-                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            )
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                insets
+            }
+            root.post {
+                if (!isDestroyed) {
+                    val appearance = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    window.insetsController?.setSystemBarsAppearance(appearance, appearance)
+                    root.requestApplyInsets()
+                }
+            }
         } else {
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            window.statusBarColor = Color.WHITE
+            window.navigationBarColor = Color.WHITE
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
     }
 
@@ -113,19 +119,8 @@ class MainActivity : Activity() {
             isFillViewport = true
             clipToPadding = false
         }
-        root.setOnApplyWindowInsetsListener { view, insets ->
-            if (Build.VERSION.SDK_INT >= 30) {
-                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-            } else {
-                @Suppress("DEPRECATION")
-                view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-            }
-            insets
-        }
         setContentView(root)
-        root.requestApplyInsets()
+        configureWindow(root)
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(5), dp(8), dp(12))
@@ -157,17 +152,17 @@ class MainActivity : Activity() {
         // 2 mm at the Android reference density is approximately 13 dp.
         previews.addView(right, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(13) })
 
-        fun addPanel(column: LinearLayout, label: String, description: String): Pair<ImageView, SquareFrame> {
-            val heading = textLabel(label, 13f, ink, true).apply {
+        fun addPanel(column: LinearLayout, label: String, description: String): Pair<ImageView, FrameLayout> {
+            val heading = textLabel(label, 12f, ink, true).apply {
                 maxLines = 1
-                setAutoSizeTextTypeUniformWithConfiguration(9, 13, 1, TypedValue.COMPLEX_UNIT_SP)
+                ellipsize = TextUtils.TruncateAt.END
             }
             column.addView(heading, LinearLayout.LayoutParams(-1, dp(23)))
-            val square = SquareFrame().apply {
+            val square = FrameLayout(this).apply {
                 background = rounded(Color.WHITE, 2, lightGray)
                 setPadding(dp(1), dp(1), dp(1), dp(1))
             }
-            column.addView(square, LinearLayout.LayoutParams(-1, -2))
+            column.addView(square, LinearLayout.LayoutParams(-1, dp(140)).apply { gravity = Gravity.CENTER_HORIZONTAL })
             val image = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = description
@@ -176,7 +171,8 @@ class MainActivity : Activity() {
             return image to square
         }
 
-        original = addPanel(left, "Orijinal Fotoğraf", "Seçilen orijinal fotoğraf").first
+        val originalPanel = addPanel(left, "Orijinal Fotoğraf", "Seçilen orijinal fotoğraf")
+        original = originalPanel.first
         val resultPanel = addPanel(right, "Boyama Sayfası", "Oluşturulan boyama sayfası")
         coloring = resultPanel.first
         progress = ProgressBar(this).apply {
@@ -191,60 +187,65 @@ class MainActivity : Activity() {
         fun addButton(column: LinearLayout, button: Button) {
             val holder = FrameLayout(this)
             column.addView(holder, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(2) })
-            holder.addView(button, FrameLayout.LayoutParams(-2, dp(34), Gravity.CENTER))
+            holder.addView(button, FrameLayout.LayoutParams(dp(132), dp(34), Gravity.CENTER))
         }
         addButton(left, select)
         addButton(right, download)
+        // Use only stock Android widgets. Compute exact sizes after the width
+        // is known and whenever the available display width changes.
+        fun resizePanels() {
+            val side = min(left.width, right.width)
+            if (side <= 0) return
+            for (square in listOf(originalPanel.second, resultPanel.second)) {
+                val params = square.layoutParams
+                if (params.width != side || params.height != side) {
+                    params.width = side
+                    params.height = side
+                    square.layoutParams = params
+                }
+            }
+            for (button in listOf(select, download)) {
+                val width = min(dp(132), side)
+                val params = button.layoutParams
+                if (params.width != width) {
+                    params.width = width
+                    button.layoutParams = params
+                }
+            }
+        }
+        previews.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> resizePanels() }
+        previews.post { resizePanels() }
         refreshButtons()
 
         val signature = textLabel("Muhammed Yusuf OLGUN", 12f, Color.rgb(155, 159, 159))
         page.addView(signature, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
     }
 
-    private inner class SquareFrame : FrameLayout(this@MainActivity) {
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val side = View.MeasureSpec.getSize(widthMeasureSpec)
-            val exact = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY)
-            super.onMeasure(exact, exact)
-        }
-    }
-
-    private inner class CompactButton : Button(this@MainActivity) {
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val available = if (View.MeasureSpec.getMode(widthMeasureSpec) == View.MeasureSpec.UNSPECIFIED)
-                dp(132) else View.MeasureSpec.getSize(widthMeasureSpec)
-            val width = min(dp(132), available)
-            super.onMeasure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), heightMeasureSpec)
-        }
-    }
-
-    private fun makeButton(label: String, action: () -> Unit): Button = CompactButton().apply {
+    private fun makeButton(label: String, action: () -> Unit): Button = Button(this).apply {
         text = label
         isAllCaps = false
         gravity = Gravity.CENTER
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1, TypedValue.COMPLEX_UNIT_SP)
-        setTextColor(ColorStateList(
-            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-            intArrayOf(Color.rgb(100,115,100), Color.rgb(24,60,26))))
+        setTextColor(ink)
         typeface = Typeface.DEFAULT_BOLD
         includeFontPadding = false
         maxLines = 1
-        minWidth = 0
-        minimumWidth = 0
-        minHeight = 0
-        minimumHeight = 0
-        setPadding(dp(6), 0, dp(6), 0)
+        ellipsize = TextUtils.TruncateAt.END
+        setMinWidth(0)
+        setMinimumWidth(0)
+        setMinHeight(0)
+        setMinimumHeight(0)
+        setPadding(dp(4), 0, dp(4), 0)
         stateListAnimator = null
         backgroundTintList = null
-        background = RippleDrawable(ColorStateList.valueOf(0x22358035),
-            rounded(green, 7), rounded(Color.WHITE, 7))
+        background = rounded(green, 7)
         setOnClickListener { action() }
     }
 
     private fun refreshButtons() {
         select.isEnabled = !loading && !saving
         download.isEnabled = output != null && !loading && !saving
+        download.alpha = if (download.isEnabled) 1f else 0.65f
         progress.visibility = if (loading) View.VISIBLE else View.GONE
     }
 
