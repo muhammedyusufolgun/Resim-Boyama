@@ -73,13 +73,13 @@ class WorkflowTest {
             val down = SystemClock.uptimeMillis()
             MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0).also { event ->
                 event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                instrumentation.uiAutomation.injectInputEvent(event, true)
+                assertTrue(instrumentation.uiAutomation.injectInputEvent(event, false))
                 event.recycle()
             }
             SystemClock.sleep(35)
             MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0).also { event ->
                 event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                instrumentation.uiAutomation.injectInputEvent(event, true)
+                assertTrue(instrumentation.uiAutomation.injectInputEvent(event, false))
                 event.recycle()
             }
             SystemClock.sleep(75)
@@ -133,9 +133,15 @@ class WorkflowTest {
                 }
                 tapTwice(scenario, "Oluşturulan boyama sayfası")
                 waitFor(scenario, "Double tap did not open landscape full screen") {
-                    image(it, "Tam ekran boyama sayfası").isShown &&
+                    val full = image(it, "Tam ekran boyama sayfası")
+                    full.isShown && full.hasWindowFocus() && full.width > full.height &&
                     it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                 }
+                // Wait for the display/window-manager rotation transition as well as
+                // the Activity configuration change. Slow emulators can finish drawing
+                // the status/task bar several frames after the landscape configuration.
+                SystemClock.sleep(3000)
+                instrumentation.waitForIdleSync()
                 tapTwice(scenario, "Tam ekran boyama sayfası")
                 waitFor(scenario, "Double tap did not restore the main layout") {
                     button(it, "Foto").isShown && !image(it, "Tam ekran boyama sayfası").isShown &&
