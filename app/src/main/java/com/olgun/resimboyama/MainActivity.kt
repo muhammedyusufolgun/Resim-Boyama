@@ -1,6 +1,8 @@
 package com.olgun.resimboyama
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.pm.ActivityInfo
 import android.content.ContentValues
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -16,6 +18,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.text.TextUtils
@@ -27,6 +31,8 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.FileProvider
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -38,17 +44,26 @@ class MainActivity : Activity() {
     companion object {
         private const val OPEN_IMAGE = 101
         private const val SAVE_IMAGE = 102
+        private const val TAKE_PHOTO = 103
         private const val MAX_SIDE = 2048
     }
 
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var original: ImageView
     private lateinit var coloring: ImageView
+    private lateinit var camera: Button
     private lateinit var select: Button
+    private lateinit var mainContent: ScrollView
+    private lateinit var fullscreenView: ImageView
     private lateinit var download: Button
     private lateinit var progress: ProgressBar
     private var selectedUri: Uri? = null
     private var pendingSaveUri: Uri? = null
+    private var pendingCapturePath: String? = null
+    private var activeCapturePath: String? = null
+    private var fullscreen = false
+    private var restoreFullscreen = false
+    private var returnOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var output: Bitmap? = null
     private var generation = 0
     private var loading = false
@@ -58,6 +73,7 @@ class MainActivity : Activity() {
     private val lightGray = Color.rgb(188, 192, 192)
     private val green = Color.rgb(211, 241, 211)
     private val lightBlue = Color.rgb(207, 233, 255)
+    private val lightRed = Color.rgb(255, 210, 210)
 
     private fun dp(value: Float): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
     private fun dp(value: Int): Int = dp(value.toFloat())
@@ -67,6 +83,12 @@ class MainActivity : Activity() {
         buildUi()
         selectedUri = savedInstanceState?.getString("selectedUri")?.let(Uri::parse)
         pendingSaveUri = savedInstanceState?.getString("pendingSaveUri")?.let(Uri::parse)
+        pendingCapturePath = savedInstanceState?.getString("pendingCapturePath")
+        activeCapturePath = savedInstanceState?.getString("activeCapturePath")
+        restoreFullscreen = savedInstanceState?.getBoolean("fullscreen", false) == true
+        if (restoreFullscreen) returnOrientation = savedInstanceState?.getInt("returnOrientation", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        pruneCameraFiles()
+        refreshButtons()
         selectedUri?.let(::loadImage)
     }
 
@@ -120,8 +142,27 @@ class MainActivity : Activity() {
             isFillViewport = true
             clipToPadding = false
         }
-        setContentView(root)
+        mainContent = root
+        val shell = FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
+        shell.addView(root, FrameLayout.LayoutParams(-1, -1))
+        fullscreenView = ImageView(this).apply {
+            setBackgroundColor(Color.WHITE)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Tam ekran boyama sayfası"
+            visibility = View.GONE
+            isFocusable = true
+            if (Build.VERSION.SDK_INT >= 30) {
+                setOnApplyWindowInsetsListener { view, insets ->
+                    val cutout = insets.getInsets(WindowInsets.Type.displayCutout())
+                    view.setPadding(cutout.left, cutout.top, cutout.right, cutout.bottom)
+                    insets
+                }
+            }
+        }
+        shell.addView(fullscreenView, FrameLayout.LayoutParams(-1, -1))
+        setContentView(shell)
         configureWindow(root)
+        bindDoubleTap(fullscreenView) { exitFullscreen() }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(5), dp(8), dp(12))
@@ -176,6 +217,7 @@ class MainActivity : Activity() {
         original = originalPanel.first
         val resultPanel = addPanel(right, "Boyama Sayfası", "Oluşturulan boyama sayfası")
         coloring = resultPanel.first
+        bindDoubleTap(coloring) { showFullscreen() }
         progress = ProgressBar(this).apply {
             indeterminateTintList = ColorStateList.valueOf(Color.rgb(62,125,62))
             visibility = View.GONE
@@ -183,15 +225,24 @@ class MainActivity : Activity() {
         }
         resultPanel.second.addView(progress, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
 
-        select = makeButton("Resim Seç", lightBlue) { chooseImage() }
-        download = makeButton("Boyama İndir", green) { saveImage() }
-        fun addButton(column: LinearLayout, button: Button) {
-            val holder = FrameLayout(this)
-            column.addView(holder, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(2) })
-            holder.addView(button, FrameLayout.LayoutParams(dp(132), dp(34), Gravity.CENTER))
+        camera = makeButton("Foto", lightBlue) { takePhoto() }
+        select = makeButton("Resim Seç", green) { chooseImage() }
+        download = makeButton("Boyama İndir", lightRed) { saveImage() }
+
+        val leftHolder = FrameLayout(this)
+        left.addView(leftHolder, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(2) })
+        val cameraRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = false
         }
-        addButton(left, select)
-        addButton(right, download)
+        leftHolder.addView(cameraRow, FrameLayout.LayoutParams(-1, dp(34), Gravity.CENTER))
+        cameraRow.addView(camera, LinearLayout.LayoutParams(0, -1, 0.40f))
+        // Approximately 1 mm at Android's reference density.
+        cameraRow.addView(select, LinearLayout.LayoutParams(0, -1, 0.60f).apply { leftMargin = dp(6) })
+
+        val rightHolder = FrameLayout(this)
+        right.addView(rightHolder, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(2) })
+        rightHolder.addView(download, FrameLayout.LayoutParams(-1, dp(34), Gravity.CENTER))
         // Use only stock Android widgets. Compute exact sizes after the width
         // is known and whenever the available display width changes.
         fun resizePanels() {
@@ -205,12 +256,11 @@ class MainActivity : Activity() {
                     square.layoutParams = params
                 }
             }
-            for (button in listOf(select, download)) {
-                val width = min(dp(132), side)
-                val params = button.layoutParams
-                if (params.width != width) {
-                    params.width = width
-                    button.layoutParams = params
+            for (control in listOf(cameraRow, download)) {
+                val params = control.layoutParams
+                if (params.width != side) {
+                    params.width = side
+                    control.layoutParams = params
                 }
             }
         }
@@ -244,10 +294,157 @@ class MainActivity : Activity() {
     }
 
     private fun refreshButtons() {
-        select.isEnabled = !loading && !saving
+        val canChoose = !loading && !saving && pendingCapturePath == null
+        camera.isEnabled = canChoose
+        select.isEnabled = canChoose
         download.isEnabled = output != null && !loading && !saving
         download.alpha = if (download.isEnabled) 1f else 0.65f
         progress.visibility = if (loading) View.VISIBLE else View.GONE
+    }
+
+    // Double tap is the physical gesture. An accessibility click also opens/closes
+    // the same view for screen readers.
+    @Suppress("ClickableViewAccessibility")
+    private fun bindDoubleTap(image: ImageView, action: () -> Unit) {
+        image.setOnClickListener { action() }
+        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                action()
+                return true
+            }
+        })
+        image.setOnTouchListener { _, event ->
+            detector.onTouchEvent(event)
+            true
+        }
+    }
+
+    private fun showFullscreen(keepOrientation: Boolean = false) {
+        val bitmap = output ?: return
+        if (fullscreen) return
+        if (!keepOrientation) returnOrientation = requestedOrientation
+        fullscreen = true
+        fullscreenView.setImageBitmap(bitmap)
+        mainContent.visibility = View.GONE
+        fullscreenView.visibility = View.VISIBLE
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        hideSystemBars()
+        fullscreenView.requestApplyInsets()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hideSystemBars() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.let {
+                it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                it.hide(WindowInsets.Type.systemBars())
+            }
+        } else {
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun exitFullscreen() {
+        if (!fullscreen) return
+        fullscreen = false
+        restoreFullscreen = false
+        fullscreenView.visibility = View.GONE
+        fullscreenView.setImageDrawable(null)
+        mainContent.visibility = View.VISIBLE
+        requestedOrientation = returnOrientation
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.show(WindowInsets.Type.systemBars())
+        }
+        configureWindow(mainContent)
+        mainContent.requestApplyInsets()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && fullscreen) hideSystemBars()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (fullscreen) exitFullscreen() else super.onBackPressed()
+    }
+
+    private fun cameraDirectory(): File = File(filesDir, "camera")
+
+    private fun cameraUri(file: File): Uri =
+        FileProvider.getUriForFile(this, "${packageName}.camera", file)
+
+    private fun pruneCameraFiles() {
+        cameraDirectory().listFiles()?.forEach { file ->
+            if (file.absolutePath != activeCapturePath && file.absolutePath != pendingCapturePath &&
+                file.name.startsWith("capture_")) file.delete()
+        }
+    }
+
+    private fun takePhoto() {
+        if (pendingCapturePath != null || loading || saving) return
+        try {
+            val directory = cameraDirectory()
+            check(directory.isDirectory || directory.mkdirs())
+            val photo = File.createTempFile("capture_", ".jpg", directory)
+            pendingCapturePath = photo.absolutePath
+            val uri = cameraUri(photo)
+            refreshButtons()
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                clipData = ClipData.newRawUri("Resim Boyama", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+            startActivityForResult(intent, TAKE_PHOTO)
+        } catch (_: Exception) {
+            pendingCapturePath?.let { File(it).delete() }
+            pendingCapturePath = null
+            refreshButtons()
+            toast("Kamera açılamadı.")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun acceptCameraPhoto(resultCode: Int, data: Intent?) {
+        val file = pendingCapturePath?.let(::File)
+        pendingCapturePath = null
+        if (file == null) {
+            refreshButtons()
+            return
+        }
+        try {
+            val uri = cameraUri(file)
+            revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            if (resultCode != RESULT_OK) {
+                file.delete()
+                refreshButtons()
+                return
+            }
+            // Most camera apps honor EXTRA_OUTPUT and write the full resolution image.
+            // A thumbnail-only camera is supported as a compatibility fallback.
+            if (file.length() == 0L) {
+                val thumbnail = if (Build.VERSION.SDK_INT >= 33)
+                    data?.getParcelableExtra("data", Bitmap::class.java)
+                else data?.getParcelableExtra<Bitmap>("data")
+                if (thumbnail == null) error("Kamera görüntüsü boş")
+                file.outputStream().use { check(thumbnail.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            }
+            check(file.length() > 0L)
+            val oldPath = activeCapturePath
+            activeCapturePath = file.absolutePath
+            if (oldPath != null && oldPath != activeCapturePath) File(oldPath).delete()
+            loadImage(uri)
+        } catch (_: Exception) {
+            file.delete()
+            if (activeCapturePath == file.absolutePath) activeCapturePath = null
+            refreshButtons()
+            toast("Çekilen fotoğraf açılamadı.")
+        }
     }
 
     private fun chooseImage() {
@@ -263,12 +460,19 @@ class MainActivity : Activity() {
     @Deprecated("Legacy activity result API kept for dependency-free Android support.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == TAKE_PHOTO) {
+            acceptCameraPhoto(resultCode, data)
+            return
+        }
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         when (requestCode) {
             OPEN_IMAGE -> {
                 try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                catch (_: SecurityException) {}
+                catch (_: Exception) {}
+                val oldCamera = activeCapturePath
+                activeCapturePath = null
+                oldCamera?.let { File(it).delete() }
                 loadImage(uri)
             }
             SAVE_IMAGE -> {
@@ -283,7 +487,7 @@ class MainActivity : Activity() {
     private fun loadImage(uri: Uri) {
         if (selectedUri != null && selectedUri != uri) {
             try { contentResolver.releasePersistableUriPermission(selectedUri!!, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            catch (_: SecurityException) {}
+            catch (_: Exception) {}
         }
         selectedUri = uri
         val token = ++generation
@@ -315,6 +519,10 @@ class MainActivity : Activity() {
                     output=result
                     loading=false
                     refreshButtons()
+                    if (restoreFullscreen) {
+                        restoreFullscreen = false
+                        showFullscreen(keepOrientation = true)
+                    }
                     pendingSaveUri?.let { target -> pendingSaveUri=null; writeDocument(target,result) }
                 }
             } catch (_: Exception) {
@@ -405,6 +613,10 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putString("selectedUri",selectedUri?.toString())
         outState.putString("pendingSaveUri",pendingSaveUri?.toString())
+        outState.putString("pendingCapturePath",pendingCapturePath)
+        outState.putString("activeCapturePath",activeCapturePath)
+        outState.putBoolean("fullscreen",fullscreen || restoreFullscreen)
+        outState.putInt("returnOrientation",returnOrientation)
     }
 
     override fun onDestroy() {
