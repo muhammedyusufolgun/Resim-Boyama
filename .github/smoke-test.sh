@@ -24,13 +24,13 @@ python3 - <<'PY'
 import xml.etree.ElementTree as ET, re
 root=ET.parse('smoke-output/layout.xml').getroot()
 texts={node.get('text'):node for node in root.iter('node') if node.get('text')}
-for text in ['Resim Boyama','Orijinal Fotoğraf','Boyama Sayfası','Foto','Seç','Boyama İndir','Muhammed Yusuf OLGUN']:
+for text in ['Resim Boyama','Orijinal Fotoğraf','Boyama Sayfası','Kamera','Foto','Boyama İndir','Muhammed Yusuf OLGUN']:
     assert text in texts, f'Missing visible label: {text}'
-assert texts['Seç'].get('enabled') == 'true'
+assert texts['Foto'].get('enabled') == 'true'
 assert texts['Boyama İndir'].get('enabled') == 'false'
 def bounds(t):
     return list(map(int,re.findall(r'\d+',texts[t].get('bounds'))))
-a,b,c=bounds('Foto'),bounds('Seç'),bounds('Boyama İndir')
+a,b,c=bounds('Kamera'),bounds('Foto'),bounds('Boyama İndir')
 assert a[1]==b[1]==c[1] and a[3]==b[3]==c[3], (a,b,c)
 # 26 dp at the test density of 420 dpi (2.625 pixels/dp).
 assert 65 <= a[3]-a[1] <= 71, (a,b,c)
@@ -47,7 +47,7 @@ assert abs(c[0]-right[0])<=5 and abs(c[2]-right[2])<=5, (c,right)
 assert abs((b[2]-a[0])-(left[2]-left[0]+6))<=2, (a,b,left)
 assert abs((c[2]-c[0])-(right[2]-right[0]+6))<=2, (c,right)
 assert 10 <= b[0]-a[2] <= 21, (a,b)
-assert texts['Foto'].get('enabled') == 'true'
+assert texts['Kamera'].get('enabled') == 'true'
 
 print('Launch smoke: visible UI, buttons aligned and state correct.')
 PY

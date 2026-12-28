@@ -18,8 +18,6 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.GestureDetector
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.text.TextUtils
@@ -162,7 +160,7 @@ class MainActivity : Activity() {
         shell.addView(fullscreenView, FrameLayout.LayoutParams(-1, -1))
         setContentView(shell)
         configureWindow(root)
-        bindDoubleTap(fullscreenView) { exitFullscreen() }
+        fullscreenView.setOnClickListener { exitFullscreen() }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(5), dp(8), dp(12))
@@ -172,6 +170,8 @@ class MainActivity : Activity() {
 
         val title = textLabel("Resim Boyama", 20f, Color.WHITE, true).apply {
             background = rounded(Color.BLACK, 19)
+            isFocusable = true
+            setOnClickListener { resetPreviews() }
         }
         page.addView(title, LinearLayout.LayoutParams(-1, dp(42)))
 
@@ -217,7 +217,8 @@ class MainActivity : Activity() {
         original = originalPanel.first
         val resultPanel = addPanel(right, "Boyama Sayfası", "Oluşturulan boyama sayfası")
         coloring = resultPanel.first
-        bindDoubleTap(coloring) { showFullscreen() }
+        coloring.isFocusable = true
+        coloring.setOnClickListener { showFullscreen() }
         progress = ProgressBar(this).apply {
             indeterminateTintList = ColorStateList.valueOf(Color.rgb(62,125,62))
             visibility = View.GONE
@@ -225,8 +226,8 @@ class MainActivity : Activity() {
         }
         resultPanel.second.addView(progress, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
 
-        camera = makeButton("Foto", lightBlue) { takePhoto() }
-        select = makeButton("Seç", green) { chooseImage() }
+        camera = makeButton("Kamera", lightBlue) { takePhoto() }
+        select = makeButton("Foto", green) { chooseImage() }
         download = makeButton("Boyama İndir", lightRed) { saveImage() }
 
         val cameraRow = LinearLayout(this).apply {
@@ -305,22 +306,30 @@ class MainActivity : Activity() {
         progress.visibility = if (loading) View.VISIBLE else View.GONE
     }
 
-    // Double tap is the physical gesture. An accessibility click also opens/closes
-    // the same view for screen readers.
-    @Suppress("ClickableViewAccessibility")
-    private fun bindDoubleTap(image: ImageView, action: () -> Unit) {
-        image.setOnClickListener { action() }
-        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean = true
-            override fun onDoubleTap(e: MotionEvent): Boolean {
-                action()
-                return true
-            }
-        })
-        image.setOnTouchListener { _, event ->
-            detector.onTouchEvent(event)
-            true
+    // Reset the workspace without deleting user-selected originals or saved PNGs.
+    // Invalidate in-flight conversions so a late background result cannot repopulate it.
+    private fun resetPreviews() {
+        generation++
+        restoreFullscreen = false
+        if (fullscreen) exitFullscreen()
+        val uri = selectedUri
+        if (uri != null && activeCapturePath == null) {
+            try {
+                contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {}
         }
+        selectedUri = null
+        pendingSaveUri = null
+        activeCapturePath?.let { File(it).delete() }
+        activeCapturePath = null
+        pendingCapturePath?.let { File(it).delete() }
+        pendingCapturePath = null
+        loading = false
+        output = null
+        original.setImageDrawable(null)
+        coloring.setImageDrawable(null)
+        fullscreenView.setImageDrawable(null)
+        refreshButtons()
     }
 
     private fun showFullscreen(keepOrientation: Boolean = false) {

@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
+import android.widget.TextView
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -58,10 +59,8 @@ class WorkflowTest {
         fail(message)
     }
 
-    // Deliver the same two-touch sequence to the actual ImageView on the UI
-    // thread. This exercises the production GestureDetector without emulator
-    // screen-coordinate and display-rotation injection races.
-    private fun tapTwice(scenario: ActivityScenario<MainActivity>, description: String) {
+    // Send a single Android touch (down/up) to the actual visible ImageView.
+    private fun tapOnce(scenario: ActivityScenario<MainActivity>, description: String) {
         scenario.onActivity { activity ->
             val target = image(activity, description)
             assertTrue(target.isShown)
@@ -69,13 +68,10 @@ class WorkflowTest {
             val x = target.width / 2f
             val y = target.height / 2f
             val now = SystemClock.uptimeMillis()
-            val first = now - 180
-            val second = now - 75
+            val down = now - 40
             val events = arrayOf(
-                MotionEvent.obtain(first, first, MotionEvent.ACTION_DOWN, x, y, 0),
-                MotionEvent.obtain(first, first + 35, MotionEvent.ACTION_UP, x, y, 0),
-                MotionEvent.obtain(second, second, MotionEvent.ACTION_DOWN, x, y, 0),
-                MotionEvent.obtain(second, second + 35, MotionEvent.ACTION_UP, x, y, 0)
+                MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0),
+                MotionEvent.obtain(down, now, MotionEvent.ACTION_UP, x, y, 0)
             )
             events.forEach { event ->
                 try {
@@ -87,7 +83,7 @@ class WorkflowTest {
         instrumentation.waitForIdleSync()
     }
 
-    @Test fun cameraOutputAndGalleryResultProduceColoringAndFullscreenRoundTrip() {
+    @Test fun cameraAndGallerySingleTapFullscreenAndTitleReset() {
         val context = instrumentation.targetContext
         val cameraCalled = AtomicBoolean(false)
         val galleryCalled = AtomicBoolean(false)
@@ -124,16 +120,16 @@ class WorkflowTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity {
-                    assertTrue(button(it, "Foto").isEnabled)
+                    assertTrue(button(it, "Kamera").isEnabled)
                     assertFalse(button(it, "Boyama İndir").isEnabled)
-                    button(it, "Foto").performClick()
+                    button(it, "Kamera").performClick()
                 }
                 waitFor(scenario, "Camera result did not produce a coloring image") {
                     cameraCalled.get() && button(it, "Boyama İndir").isEnabled &&
                     image(it, "Oluşturulan boyama sayfası").drawable != null
                 }
-                tapTwice(scenario, "Oluşturulan boyama sayfası")
-                waitFor(scenario, "Double tap did not open landscape full screen") {
+                tapOnce(scenario, "Oluşturulan boyama sayfası")
+                waitFor(scenario, "Single tap did not open landscape full screen") {
                     val full = image(it, "Tam ekran boyama sayfası")
                     full.isShown && full.hasWindowFocus() && full.width > full.height &&
                     it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -143,15 +139,32 @@ class WorkflowTest {
                 // the status/task bar several frames after the landscape configuration.
                 SystemClock.sleep(3000)
                 instrumentation.waitForIdleSync()
-                tapTwice(scenario, "Tam ekran boyama sayfası")
-                waitFor(scenario, "Double tap did not restore the main layout") {
-                    button(it, "Foto").isShown && !image(it, "Tam ekran boyama sayfası").isShown &&
+                tapOnce(scenario, "Tam ekran boyama sayfası")
+                waitFor(scenario, "Single tap did not restore the main layout") {
+                    button(it, "Kamera").isShown && !image(it, "Tam ekran boyama sayfası").isShown &&
                     button(it, "Boyama İndir").isEnabled
                 }
-                scenario.onActivity { button(it, "Seç").performClick() }
+                scenario.onActivity { button(it, "Foto").performClick() }
                 waitFor(scenario, "Chosen stored photo did not produce a coloring image") {
                     galleryCalled.get() && button(it, "Boyama İndir").isEnabled &&
                     image(it, "Seçilen orijinal fotoğraf").drawable != null
+                }
+                scenario.onActivity { activity ->
+                    val title = allViews(root(activity)).filterIsInstance<TextView>()
+                        .first { it.text.toString() == "Resim Boyama" }
+                    assertTrue(title.performClick())
+                }
+                waitFor(scenario, "Title click did not clear both previews") {
+                    image(it, "Seçilen orijinal fotoğraf").drawable == null &&
+                    image(it, "Oluşturulan boyama sayfası").drawable == null &&
+                    !button(it, "Boyama İndir").isEnabled &&
+                    button(it, "Kamera").isEnabled && button(it, "Foto").isEnabled
+                }
+                scenario.recreate()
+                waitFor(scenario, "Cleared previews reappeared after recreation") {
+                    image(it, "Seçilen orijinal fotoğraf").drawable == null &&
+                    image(it, "Oluşturulan boyama sayfası").drawable == null &&
+                    !button(it, "Boyama İndir").isEnabled
                 }
             }
         } finally {
