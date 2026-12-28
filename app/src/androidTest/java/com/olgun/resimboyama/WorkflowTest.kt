@@ -141,7 +141,7 @@ class WorkflowTest {
                     button(it, "Foto").isShown && !image(it, "Tam ekran boyama sayfası").isShown &&
                     button(it, "Boyama İndir").isEnabled
                 }
-                scenario.onActivity { button(it, "Resim Seç").performClick() }
+                scenario.onActivity { button(it, "Seç").performClick() }
                 waitFor(scenario, "Chosen stored photo did not produce a coloring image") {
                     galleryCalled.get() && button(it, "Boyama İndir").isEnabled &&
                     image(it, "Seçilen orijinal fotoğraf").drawable != null

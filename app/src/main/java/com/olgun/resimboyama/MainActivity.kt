@@ -226,23 +226,26 @@ class MainActivity : Activity() {
         resultPanel.second.addView(progress, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
 
         camera = makeButton("Foto", lightBlue) { takePhoto() }
-        select = makeButton("Resim Seç", green) { chooseImage() }
+        select = makeButton("Seç", green) { chooseImage() }
         download = makeButton("Boyama İndir", lightRed) { saveImage() }
 
-        val leftHolder = FrameLayout(this)
-        left.addView(leftHolder, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(2) })
         val cameraRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             isBaselineAligned = false
         }
-        leftHolder.addView(cameraRow, FrameLayout.LayoutParams(-1, dp(34), Gravity.CENTER))
-        cameraRow.addView(camera, LinearLayout.LayoutParams(0, -1, 0.40f))
-        // Approximately 1 mm at Android's reference density.
-        cameraRow.addView(select, LinearLayout.LayoutParams(0, -1, 0.60f).apply { leftMargin = dp(6) })
+        // Both control rows use the exact same measured width as their preview square.
+        // The spacing is inside the left row, so the buttons never overflow the square.
+        left.addView(cameraRow, LinearLayout.LayoutParams(-1, dp(26)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = dp(6)
+        })
+        cameraRow.addView(camera, LinearLayout.LayoutParams(0, -1, 0.5f))
+        cameraRow.addView(select, LinearLayout.LayoutParams(0, -1, 0.5f).apply { leftMargin = dp(6) })
 
-        val rightHolder = FrameLayout(this)
-        right.addView(rightHolder, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(2) })
-        rightHolder.addView(download, FrameLayout.LayoutParams(-1, dp(34), Gravity.CENTER))
+        right.addView(download, LinearLayout.LayoutParams(-1, dp(26)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = dp(6)
+        })
         // Use only stock Android widgets. Compute exact sizes after the width
         // is known and whenever the available display width changes.
         fun resizePanels() {
